@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Bill, CalculationStep, BillReconciliation } from '@/types';
+import { Bill, CalculationStep, BillReconciliation, PaymentMethod, BillSource } from '@/types';
 import { mockBills } from '@/data/bills';
 import { generateBillNo, generateId } from '@/utils/format';
 
@@ -17,8 +17,11 @@ interface BillStore {
     quotaDeductionAmount?: number;
     calculationSteps: CalculationStep[];
     reconciliation: BillReconciliation;
+    source?: BillSource;
+    monthlyCardType?: string;
+    paymentMethod?: PaymentMethod;
   }) => Bill;
-  updateBillStatus: (id: string, status: Bill['status']) => void;
+  updateBillStatus: (id: string, status: Bill['status'], paymentMethod?: PaymentMethod) => void;
   getBillById: (id: string) => Bill | undefined;
 }
 
@@ -29,16 +32,26 @@ export const useBillStore = create<BillStore>((set, get) => ({
     const newBill: Bill = {
       id: generateId(),
       billNo: generateBillNo(),
-      status: 'unpaid',
+      status: data.paymentMethod ? 'paid' : 'unpaid',
       createdAt: now,
+      paidAt: data.paymentMethod ? now : undefined,
       ...data,
     };
     set((state) => ({ bills: [newBill, ...state.bills] }));
     return newBill;
   },
-  updateBillStatus: (id, status) =>
+  updateBillStatus: (id, status, paymentMethod) =>
     set((state) => ({
-      bills: state.bills.map((b) => (b.id === id ? { ...b, status } : b)),
+      bills: state.bills.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              status,
+              paymentMethod: paymentMethod || b.paymentMethod,
+              paidAt: status === 'paid' && !b.paidAt ? new Date().toISOString() : b.paidAt,
+            }
+          : b
+      ),
     })),
   getBillById: (id) => get().bills.find((b) => b.id === id),
 }));

@@ -39,6 +39,7 @@ type ReleaseStatus =
 
 export const QuotaReleasePage: React.FC = () => {
   const { findUserByPlate, deductUserQuota, checkAndAutoReset } = useQuotaStore();
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wechat' | 'alipay' | 'monthly_topup'>('wechat');
   const { rules } = useDiscountStore();
   const { addBill } = useBillStore();
   const { addRecords } = useConsumptionStore();
@@ -139,10 +140,6 @@ export const QuotaReleasePage: React.FC = () => {
   const handleRelease = () => {
     if (!scanResult) return;
 
-    if (scanResult.user && scanResult.quotaUsed > 0) {
-      deductUserQuota(scanResult.user.id, scanResult.quotaUsed);
-    }
-
     const { fullBaseAmount, quotaDeductionAmount, baseAmount } = scanResult;
 
     let calculationSteps = scanResult.discountSteps;
@@ -168,6 +165,9 @@ export const QuotaReleasePage: React.FC = () => {
       scanResult.finalAmount
     );
 
+    const finalPaymentMethod =
+      scanResult.finalAmount === 0 ? 'none' : paymentMethod;
+
     const bill = addBill({
       plateNumber: plateInput.toUpperCase(),
       entryTime: entryTimeInput,
@@ -181,7 +181,20 @@ export const QuotaReleasePage: React.FC = () => {
       quotaDeductionAmount: quotaDeductionAmount || undefined,
       calculationSteps,
       reconciliation,
+      source: 'release_gate',
+      monthlyCardType: scanResult.user?.cardType,
+      paymentMethod: finalPaymentMethod,
     });
+
+    if (scanResult.user && scanResult.quotaUsed > 0) {
+      deductUserQuota(
+        scanResult.user.id,
+        scanResult.quotaUsed,
+        'release',
+        bill.id,
+        bill.billNo
+      );
+    }
 
     const consumptionRecords: any[] = [];
     consumptionRecords.push({
@@ -585,6 +598,55 @@ export const QuotaReleasePage: React.FC = () => {
                     </div>
                   )}
                   {renderDiscountSteps()}
+                  {scanResult.finalAmount > 0 && status !== 'released' && (
+                    <div className="pt-2 border-t border-slate-700/40">
+                      <p className="text-xs text-slate-400 mb-2">选择支付方式</p>
+                      <div className="grid grid-cols-4 gap-2">
+                        {[
+                          { key: 'wechat', label: '微信支付', icon: '💚' },
+                          { key: 'alipay', label: '支付宝', icon: '💙' },
+                          { key: 'cash', label: '现金', icon: '💵' },
+                          { key: 'monthly_topup', label: '月卡补扣', icon: '🎫' },
+                        ].map((pm) => (
+                          <button
+                            key={pm.key}
+                            onClick={() =>
+                              setPaymentMethod(
+                                pm.key as 'wechat' | 'alipay' | 'cash' | 'monthly_topup'
+                              )
+                            }
+                            className={`p-2 rounded-lg text-xs flex flex-col items-center gap-1 transition-all border ${
+                              paymentMethod === pm.key
+                                ? 'bg-blue-600/20 border-blue-500/60 text-blue-200'
+                                : 'bg-slate-900/40 border-slate-700/50 text-slate-400 hover:border-blue-500/30'
+                            }`}
+                          >
+                            <span className="text-lg">{pm.icon}</span>
+                            <span>{pm.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {scanResult.finalAmount === 0 && status !== 'released' && (
+                    <div className="pt-2 border-t border-slate-700/40 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-center text-xs text-emerald-300">
+                      月卡额度全额抵扣，无需支付
+                    </div>
+                  )}
+                  {status === 'released' && scanResult.finalAmount > 0 && (
+                    <div className="pt-2 border-t border-slate-700/40 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-center text-xs text-emerald-300 flex items-center justify-center gap-2">
+                      <span>
+                        支付方式：
+                        {paymentMethod === 'wechat'
+                          ? '💚 微信支付'
+                          : paymentMethod === 'alipay'
+                          ? '💙 支付宝'
+                          : paymentMethod === 'cash'
+                          ? '💵 现金'
+                          : '🎫 月卡补扣'}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between items-center pt-3 border-t border-slate-700/50">
                     <span className="text-white font-medium">应付金额</span>
                     <span className="text-3xl font-bold font-mono text-amber-400">

@@ -1,5 +1,14 @@
 export type DiscountScope = 'all' | 'temporary_only' | 'monthly_excess_only' | 'specific_plates';
 
+export type PaymentMethod = 'cash' | 'wechat' | 'alipay' | 'monthly_topup' | 'none';
+export type BillSource = 'manual_bill' | 'release_gate';
+export type QuotaTransactionType =
+  | 'auto_reset'
+  | 'manual_adjust'
+  | 'manual_reset'
+  | 'bill_deduction'
+  | 'release_deduction';
+
 export interface DiscountRule {
   id: string;
   name: string;
@@ -73,6 +82,25 @@ export interface Bill {
   calculationSteps: CalculationStep[];
   reconciliation: BillReconciliation;
   status: 'unpaid' | 'paid' | 'waived';
+  createdAt: string;
+  paidAt?: string;
+  paymentMethod?: PaymentMethod;
+  source?: BillSource;
+  monthlyCardType?: string;
+}
+
+export interface QuotaTransaction {
+  id: string;
+  userId: string;
+  plateNumber: string;
+  ownerName: string;
+  type: QuotaTransactionType;
+  changeHours: number;
+  beforeHours: number;
+  afterHours: number;
+  description: string;
+  relatedBillId?: string;
+  relatedBillNo?: string;
   createdAt: string;
 }
 

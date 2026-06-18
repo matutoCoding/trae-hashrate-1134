@@ -11,6 +11,11 @@ import {
   DollarSign,
   Car,
   Layers,
+  Wallet,
+  CreditCard,
+  Smartphone,
+  Ticket,
+  Gift,
 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -25,7 +30,8 @@ import {
   TableCell,
 } from '@/components/ui/Table';
 import { useConsumptionStore } from '@/store/consumptionStore';
-import { ConsumptionRecord, CalculationStep } from '@/types';
+import { useBillStore } from '@/store/billStore';
+import { ConsumptionRecord, CalculationStep, PaymentMethod } from '@/types';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
 const typeMap = {
@@ -50,15 +56,32 @@ const stepRuleTypeMap: Record<CalculationStep['ruleType'], { label: string; vari
   coupon: { label: '优惠券', variant: 'info' },
   full_reduction: { label: '满减', variant: 'warning' },
   monthly_card_deduction: { label: '月卡抵扣', variant: 'default' },
-  floor: { label: '兜底', variant: 'danger' },
+  floor: { label: '兜底说明', variant: 'warning' },
   base: { label: '基础', variant: 'default' },
+};
+
+const pmMap: Record<string, { label: string; icon: any; color: string }> = {
+  wechat: { label: '微信支付', icon: <Smartphone size={18} className="text-white" />, color: 'from-emerald-500 to-green-500' },
+  alipay: { label: '支付宝', icon: <CreditCard size={18} className="text-white" />, color: 'from-blue-500 to-sky-500' },
+  cash: { label: '现金', icon: <Wallet size={18} className="text-white" />, color: 'from-amber-500 to-orange-500' },
+  monthly_topup: { label: '月卡补扣', icon: <Ticket size={18} className="text-white" />, color: 'from-purple-500 to-violet-500' },
+  none: { label: '免付(全抵扣)', icon: <Gift size={18} className="text-white" />, color: 'from-teal-500 to-cyan-500' },
+  all: { label: '未支付/合计', icon: <Receipt size={18} className="text-white" />, color: 'from-slate-500 to-slate-600' },
 };
 
 export const ConsumptionPage: React.FC = () => {
   const { records } = useConsumptionStore();
+  const { bills, getBillById } = useBillStore();
   const [searchText, setSearchText] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState('all_bills');
   const [expandedBill, setExpandedBill] = useState<string | null>(null);
+
+  const getBillPaymentMethod = (billId: string): PaymentMethod | undefined => {
+    const bill = getBillById(billId);
+    if (!bill) return undefined;
+    return bill.paymentMethod;
+  };
 
   const filteredRecords = useMemo(() => {
     return records.filter((r) => {
@@ -68,9 +91,18 @@ export const ConsumptionPage: React.FC = () => {
         r.billNo.toLowerCase().includes(searchText.toLowerCase()) ||
         r.description.toLowerCase().includes(searchText.toLowerCase());
       const matchType = typeFilter === 'all' || r.type === typeFilter;
-      return matchSearch && matchType;
+      let matchPM = true;
+      if (paymentMethodFilter === 'paid') {
+        const pm = getBillPaymentMethod(r.billId);
+        matchPM = !!pm && pm !== 'none';
+      } else if (paymentMethodFilter === 'unpaid') {
+        matchPM = !getBillPaymentMethod(r.billId);
+      } else if (paymentMethodFilter !== 'all_bills') {
+        matchPM = getBillPaymentMethod(r.billId) === paymentMethodFilter;
+      }
+      return matchSearch && matchType && matchPM;
     });
-  }, [records, searchText, typeFilter]);
+  }, [records, searchText, typeFilter, paymentMethodFilter]);
 
   const groupedByBill = useMemo(() => {
     const groups: Record<string, ConsumptionRecord[]> = {};
@@ -98,6 +130,19 @@ export const ConsumptionPage: React.FC = () => {
       ),
     [records]
   );
+
+  const paymentStats = useMemo(() => {
+    const result: Record<string, number> = { wechat: 0, alipay: 0, cash: 0, monthly_topup: 0, none: 0, unpaid: 0 };
+    for (const bill of bills) {
+      if (bill.status === 'paid') {
+        const key = bill.paymentMethod || 'none';
+        result[key] = (result[key] || 0) + bill.finalAmount;
+      } else {
+        result.unpaid += bill.finalAmount;
+      }
+    }
+    return result;
+  }, [bills]);
 
   const handleExport = () => {
     const headers = ['时间', '车牌号', '账单号', '类型', '金额', '描述', '计算步骤编号', '步骤名称', '步骤类型', '步骤减免金额', '步骤描述'];
@@ -184,9 +229,11 @@ export const ConsumptionPage: React.FC = () => {
             </div>
             <Badge variant="success">收入</Badge>
           </div>
-          <p className="text-sm text-slate-400">累计停车费收入</p>
+          <p className="text-sm text-slate-400">累计实收金额</p>
           <p className="text-2xl font-bold font-mono text-emerald-400 mt-1">
-            {formatCurrency(totalIncome)}
+            {formatCurrency(
+              bills.filter(b => b.status === 'paid').reduce((s, b) => s + b.finalAmount, 0)
+            )}
           </p>
         </Card>
         <Card>
@@ -215,8 +262,31 @@ export const ConsumptionPage: React.FC = () => {
         </Card>
       </div>
 
+      <div className="grid grid-cols-6 gap-4">
+        {[
+          { key: 'wechat', ...pmMap.wechat, amount: paymentStats.wechat },
+          { key: 'alipay', ...pmMap.alipay, amount: paymentStats.alipay },
+          { key: 'cash', ...pmMap.cash, amount: paymentStats.cash },
+          { key: 'monthly_topup', ...pmMap.monthly_topup, amount: paymentStats.monthly_topup },
+          { key: 'none', ...pmMap.none, amount: paymentStats.none },
+          { key: 'all', label: '待支付', icon: <Clock size={18} className="text-white" />, color: 'from-red-500 to-rose-500', amount: paymentStats.unpaid },
+        ].map((p) => (
+          <Card key={p.key} hover onClick={() => setPaymentMethodFilter(p.key === '待支付' ? 'unpaid' : p.key)}>
+            <div className="flex items-center gap-2 mb-2">
+              <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${p.color} flex items-center justify-center`}>
+                {p.icon}
+              </div>
+              <p className="text-xs text-slate-400">{p.label}</p>
+            </div>
+            <p className={`text-xl font-bold font-mono ${p.key === '待支付' ? 'text-red-400' : 'text-white'}`}>
+              {formatCurrency(p.amount)}
+            </p>
+          </Card>
+        ))}
+      </div>
+
       <Card className="p-0 overflow-hidden">
-        <div className="p-5 border-b border-slate-700/50 flex items-center gap-4">
+        <div className="p-5 border-b border-slate-700/50 flex flex-wrap items-center gap-4">
           <div className="relative flex-1 max-w-md">
             <Search
               size={16}
@@ -240,6 +310,21 @@ export const ConsumptionPage: React.FC = () => {
             ]}
             className="w-40"
           />
+          <Select
+            value={paymentMethodFilter}
+            onChange={(e) => setPaymentMethodFilter(e.target.value)}
+            options={[
+              { value: 'all_bills', label: '全部账单' },
+              { value: 'paid', label: '已支付（全部）' },
+              { value: 'unpaid', label: '待支付' },
+              { value: 'wechat', label: '💚 微信支付' },
+              { value: 'alipay', label: '💙 支付宝' },
+              { value: 'cash', label: '💵 现金' },
+              { value: 'monthly_topup', label: '🎫 月卡补扣' },
+              { value: 'none', label: '🎁 全免(无实付)' },
+            ]}
+            className="w-44"
+          />
           <div className="flex items-center gap-2 text-sm text-slate-400">
             <Filter size={16} />
             共 {filteredRecords.length} 条记录
@@ -254,6 +339,7 @@ export const ConsumptionPage: React.FC = () => {
               <TableCell isHeader>车牌号</TableCell>
               <TableCell isHeader>账单号</TableCell>
               <TableCell isHeader>类型</TableCell>
+              <TableCell isHeader>支付方式</TableCell>
               <TableCell isHeader>金额</TableCell>
               <TableCell isHeader>描述</TableCell>
             </TableRow>
@@ -261,7 +347,7 @@ export const ConsumptionPage: React.FC = () => {
           <TableBody>
             {filteredRecords.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="text-center py-12 text-slate-500">
+                <TableCell colSpan={8} className="text-center py-12 text-slate-500">
                   暂无匹配的消费记录
                 </TableCell>
               </TableRow>
@@ -272,6 +358,9 @@ export const ConsumptionPage: React.FC = () => {
                 billGroup && billGroup[0]?.id === record.id;
               const isExpanded = expandedBill === record.billId;
               const hasSteps = record.calculationSteps && record.calculationSteps.length > 0;
+              const bill = getBillById(record.billId);
+              const pm = bill?.paymentMethod;
+              const pmInfo = pm ? pmMap[pm] : undefined;
 
               return (
                 <React.Fragment key={record.id}>
@@ -317,6 +406,19 @@ export const ConsumptionPage: React.FC = () => {
                       </Badge>
                     </TableCell>
                     <TableCell>
+                      {bill ? (
+                        bill.status === 'paid' ? (
+                          <span className={`text-xs font-mono ${pmInfo ? (pm === 'wechat' ? 'text-emerald-400' : pm === 'alipay' ? 'text-blue-400' : pm === 'cash' ? 'text-amber-300' : pm === 'monthly_topup' ? 'text-purple-400' : 'text-teal-400') : 'text-slate-300'}`}>
+                            {pmInfo?.label || '已支付'}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-amber-400 font-mono">待支付</span>
+                        )
+                      ) : (
+                        <span className="text-xs text-slate-600">-</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
                       <span
                         className={`font-mono font-semibold ${
                           record.amount >= 0 ? 'text-white' : 'text-emerald-400'
@@ -339,13 +441,21 @@ export const ConsumptionPage: React.FC = () => {
                     <TableRow>
                       <TableCell>{' '}</TableCell>
                       <TableCell
-                        colSpan={6}
+                        colSpan={7}
                         className="bg-slate-900/40 py-4"
                       >
                         <div className="pl-4 border-l-2 border-blue-500/50 space-y-2">
-                          <p className="text-xs text-slate-500 font-semibold uppercase mb-2">
-                            同账单明细（{billGroup.length}条）
-                          </p>
+                          <div className="flex items-center justify-between mb-1">
+                            <p className="text-xs text-slate-500 font-semibold uppercase">
+                              同账单明细（{billGroup.length}条）
+                            </p>
+                            {bill && (
+                              <div className="flex items-center gap-3 text-xs text-slate-500">
+                                {bill.monthlyCardType && <span>月卡类型：<span className="text-purple-300">{bill.monthlyCardType}</span></span>}
+                                <span>来源：{bill.source === 'release_gate' ? '车辆放行台' : '手工账单'}</span>
+                              </div>
+                            )}
+                          </div>
                           {billGroup.map((item, i) => (
                             <React.Fragment key={item.id}>
                               <div className="flex items-center justify-between p-2 rounded bg-slate-800/50">
@@ -377,18 +487,20 @@ export const ConsumptionPage: React.FC = () => {
                                 <div className="ml-8 mt-1 mb-2 space-y-1">
                                   <div className="flex items-center gap-1 text-xs text-slate-500 mb-1">
                                     <Layers size={12} />
-                                    计算步骤明细
+                                    计算步骤明细（仅作计算说明，不作为合计依据）
                                   </div>
-                                  {item.calculationSteps.map((step) => (
+                                  {item.calculationSteps.map((step) => {
+                                    const isFloor = step.ruleType === 'floor';
+                                    return (
                                     <div
                                       key={`${item.id}-step-${step.step}`}
-                                      className="flex items-center justify-between py-1.5 px-3 rounded bg-slate-800/30 border border-slate-700/30"
+                                      className={`flex items-center justify-between py-1.5 px-3 rounded border ${isFloor ? 'bg-amber-500/5 border-amber-500/20' : 'bg-slate-800/30 border-slate-700/30'}`}
                                     >
                                       <div className="flex items-center gap-3">
                                         <span className="text-xs font-mono text-slate-500 w-6 text-center">
                                           #{step.step}
                                         </span>
-                                        <span className="text-sm text-slate-300">
+                                        <span className={`text-sm ${isFloor ? 'text-amber-300' : 'text-slate-300'}`}>
                                           {step.ruleName}
                                         </span>
                                         <Badge variant={stepRuleTypeMap[step.ruleType]?.variant || 'default'}>
@@ -399,23 +511,41 @@ export const ConsumptionPage: React.FC = () => {
                                         <span className="text-xs text-slate-400 max-w-xs truncate">
                                           {step.description}
                                         </span>
-                                        <span className="font-mono text-sm text-emerald-400 min-w-[80px] text-right">
-                                          -{formatCurrency(step.discountAmount)}
-                                        </span>
+                                        {isFloor && step.discountAmount > 0 ? (
+                                          <span className="font-mono text-xs text-amber-400 min-w-[140px] text-right">
+                                            （调回0 +{formatCurrency(step.discountAmount)}，不计入优惠）
+                                          </span>
+                                        ) : step.discountAmount > 0 ? (
+                                          <span className="font-mono text-sm text-emerald-400 min-w-[80px] text-right">
+                                            -{formatCurrency(step.discountAmount)}
+                                          </span>
+                                        ) : (
+                                          <span className="font-mono text-xs text-slate-500 min-w-[80px] text-right">
+                                            跳过
+                                          </span>
+                                        )}
                                       </div>
                                     </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               )}
                             </React.Fragment>
                           ))}
-                          <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-700/50">
-                            <span className="text-sm text-slate-400">
-                              本账单合计
-                            </span>
-                            <span className="font-mono font-bold text-lg text-white">
+                          <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-700/50 bg-gradient-to-r from-emerald-500/5 to-transparent p-3 -mx-1 rounded">
+                            <div>
+                              <span className="text-sm text-slate-400">
+                                本账单合计（对齐实付）
+                              </span>
+                              {bill && bill.reconciliation?.floorAdjustment > 0 && (
+                                <span className="ml-2 text-xs text-amber-400">
+                                  （含兜底 +{formatCurrency(bill.reconciliation.floorAdjustment)}，已计入实付）
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono font-bold text-xl text-emerald-400">
                               {formatCurrency(
-                                billGroup.reduce((s, r) => s + r.amount, 0)
+                                bill ? bill.finalAmount : billGroup.reduce((s, r) => s + r.amount, 0)
                               )}
                             </span>
                           </div>
