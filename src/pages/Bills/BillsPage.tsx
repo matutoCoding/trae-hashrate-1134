@@ -14,6 +14,7 @@ import {
   Receipt,
   Tag,
   X,
+  AlertTriangle,
 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -68,8 +69,26 @@ export const BillsPage: React.FC = () => {
     entryTime: '',
     exitTime: '',
   });
+  const [formErrors, setFormErrors] = useState<{
+    plateNumber?: string;
+    entryTime?: string;
+    exitTime?: string;
+  }>({});
+
+  const validateForm = () => {
+    const errors: typeof formErrors = {};
+    if (!formData.plateNumber.trim()) errors.plateNumber = '请输入车牌号码';
+    if (!formData.entryTime) errors.entryTime = '请选择入场时间';
+    if (!formData.exitTime) errors.exitTime = '请选择出场时间';
+    if (formData.entryTime && formData.exitTime && new Date(formData.exitTime) <= new Date(formData.entryTime)) {
+      errors.exitTime = '出场时间必须晚于入场时间';
+    }
+    setFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
 
   const handleGenerateBill = () => {
+    if (!validateForm()) return;
     checkAndAutoReset();
 
     const entry = new Date(formData.entryTime);
@@ -172,21 +191,19 @@ export const BillsPage: React.FC = () => {
       });
     }
 
-    if (discountResult.totalDiscount > 0) {
-      discountResult.steps.forEach((step) => {
-        if (step.discountAmount > 0 && step.ruleType !== 'base') {
-          consumptionRecords.push({
-            plateNumber: newBill.plateNumber,
-            billId: newBill.id,
-            billNo: newBill.billNo,
-            type: 'discount',
-            amount: -step.discountAmount,
-            description: step.ruleName,
-            calculationSteps: [step],
-          });
-        }
-      });
-    }
+    discountResult.steps.forEach((step) => {
+      if (step.discountAmount > 0 && step.ruleType !== 'base' && step.ruleType !== 'floor') {
+        consumptionRecords.push({
+          plateNumber: newBill.plateNumber,
+          billId: newBill.id,
+          billNo: newBill.billNo,
+          type: 'discount',
+          amount: -step.discountAmount,
+          description: step.ruleName,
+          calculationSteps: [step],
+        });
+      }
+    });
 
     addRecords(consumptionRecords);
     setCreateModalOpen(false);
@@ -515,12 +532,18 @@ export const BillsPage: React.FC = () => {
 
       <Modal
         open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
+        onClose={() => {
+          setCreateModalOpen(false);
+          setFormErrors({});
+        }}
         title="生成停车账单"
         width="max-w-md"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setCreateModalOpen(false)}>
+            <Button variant="secondary" onClick={() => {
+              setCreateModalOpen(false);
+              setFormErrors({});
+            }}>
               取消
             </Button>
             <Button onClick={handleGenerateBill}>生成账单</Button>
@@ -528,26 +551,60 @@ export const BillsPage: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <Input
-            label="车牌号码"
-            placeholder="如：京A12345"
-            value={formData.plateNumber}
-            onChange={(e) =>
-              setFormData({ ...formData, plateNumber: e.target.value.toUpperCase() })
-            }
-          />
-          <Input
-            label="入场时间"
-            type="datetime-local"
-            value={formData.entryTime}
-            onChange={(e) => setFormData({ ...formData, entryTime: e.target.value })}
-          />
-          <Input
-            label="出场时间"
-            type="datetime-local"
-            value={formData.exitTime}
-            onChange={(e) => setFormData({ ...formData, exitTime: e.target.value })}
-          />
+          <div>
+            <Input
+              label="车牌号码"
+              placeholder="如：京A12345"
+              value={formData.plateNumber}
+              onChange={(e) => {
+                setFormData({ ...formData, plateNumber: e.target.value.toUpperCase() });
+                if (formErrors.plateNumber) setFormErrors({ ...formErrors, plateNumber: undefined });
+              }}
+              className={formErrors.plateNumber ? 'border-red-500 focus:border-red-500' : ''}
+            />
+            {formErrors.plateNumber && (
+              <p className="mt-1 text-xs text-red-400 flex items-center gap-1">
+                <AlertTriangle size={12} />
+                {formErrors.plateNumber}
+              </p>
+            )}
+          </div>
+          <div>
+            <Input
+              label="入场时间"
+              type="datetime-local"
+              value={formData.entryTime}
+              onChange={(e) => {
+                setFormData({ ...formData, entryTime: e.target.value });
+                if (formErrors.entryTime) setFormErrors({ ...formErrors, entryTime: undefined });
+              }}
+              className={formErrors.entryTime ? 'border-red-500 focus:border-red-500' : ''}
+            />
+            {formErrors.entryTime && (
+              <p className="mt-1 text-xs text-red-400 flex items-center gap-1">
+                <AlertTriangle size={12} />
+                {formErrors.entryTime}
+              </p>
+            )}
+          </div>
+          <div>
+            <Input
+              label="出场时间"
+              type="datetime-local"
+              value={formData.exitTime}
+              onChange={(e) => {
+                setFormData({ ...formData, exitTime: e.target.value });
+                if (formErrors.exitTime) setFormErrors({ ...formErrors, exitTime: undefined });
+              }}
+              className={formErrors.exitTime ? 'border-red-500 focus:border-red-500' : ''}
+            />
+            {formErrors.exitTime && (
+              <p className="mt-1 text-xs text-red-400 flex items-center gap-1">
+                <AlertTriangle size={12} />
+                {formErrors.exitTime}
+              </p>
+            )}
+          </div>
 
           {formData.entryTime && formData.exitTime && (() => {
             const entry = new Date(formData.entryTime);

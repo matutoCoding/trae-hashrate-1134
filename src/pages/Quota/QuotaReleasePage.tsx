@@ -52,8 +52,10 @@ export const QuotaReleasePage: React.FC = () => {
     quotaUsed: number;
     billableHours: number;
     baseAmount: number;
+    fullBaseAmount: number;
     finalAmount: number;
-    discountAmount: number;
+    couponAndReductionDiscount: number;
+    quotaDeductionAmount: number;
     discountSteps: CalculationStep[];
     discountContext: DiscountContext;
   } | null>(null);
@@ -92,9 +94,11 @@ export const QuotaReleasePage: React.FC = () => {
           setStatus('need_pay');
         }
 
+        const fullBaseAmount = calculateParkingFee(parkingHours);
         const baseAmount =
           result.billableHours > 0 ? calculateParkingFee(result.billableHours) : 0;
         const discountResult = calculateWithDiscounts(baseAmount, rules, discountContext);
+        const quotaDeductionAmount = fullBaseAmount - baseAmount;
 
         setScanResult({
           user,
@@ -102,14 +106,17 @@ export const QuotaReleasePage: React.FC = () => {
           quotaUsed: result.quotaUsed,
           billableHours: result.billableHours,
           baseAmount,
+          fullBaseAmount,
           finalAmount: discountResult.finalAmount,
-          discountAmount: discountResult.totalDiscount + (calculateParkingFee(result.quotaUsed)),
+          couponAndReductionDiscount: discountResult.totalDiscount,
+          quotaDeductionAmount,
           discountSteps: discountResult.steps,
           discountContext,
         });
       } else {
         setStatus('need_pay');
-        const baseAmount = calculateParkingFee(parkingHours);
+        const fullBaseAmount = calculateParkingFee(parkingHours);
+        const baseAmount = fullBaseAmount;
         const discountResult = calculateWithDiscounts(baseAmount, rules, discountContext);
 
         setScanResult({
@@ -118,8 +125,10 @@ export const QuotaReleasePage: React.FC = () => {
           quotaUsed: 0,
           billableHours: parkingHours,
           baseAmount,
+          fullBaseAmount,
           finalAmount: discountResult.finalAmount,
-          discountAmount: discountResult.totalDiscount,
+          couponAndReductionDiscount: discountResult.totalDiscount,
+          quotaDeductionAmount: 0,
           discountSteps: discountResult.steps,
           discountContext,
         });
@@ -134,10 +143,7 @@ export const QuotaReleasePage: React.FC = () => {
       deductUserQuota(scanResult.user.id, scanResult.quotaUsed);
     }
 
-    const fullBaseAmount = calculateParkingFee(scanResult.parkingHours);
-    const quotaDeductionAmount = scanResult.quotaUsed > 0
-      ? fullBaseAmount - scanResult.baseAmount
-      : 0;
+    const { fullBaseAmount, quotaDeductionAmount, baseAmount } = scanResult;
 
     let calculationSteps = scanResult.discountSteps;
     let monthlyCardDeductionStep: any = null;
@@ -148,7 +154,7 @@ export const QuotaReleasePage: React.FC = () => {
         scanResult.quotaUsed,
         quotaDeductionAmount,
         fullBaseAmount,
-        scanResult.baseAmount
+        baseAmount
       );
       monthlyCardDeductionStep = calculationSteps.find(
         (s) => s.ruleType === 'monthly_card_deduction'
@@ -199,7 +205,7 @@ export const QuotaReleasePage: React.FC = () => {
     }
 
     scanResult.discountSteps.forEach((step) => {
-      if (step.discountAmount > 0 && step.ruleType !== 'base') {
+      if (step.discountAmount > 0 && step.ruleType !== 'base' && step.ruleType !== 'floor') {
         consumptionRecords.push({
           plateNumber: bill.plateNumber,
           billId: bill.id,
@@ -224,24 +230,25 @@ export const QuotaReleasePage: React.FC = () => {
   };
 
   const renderDiscountSteps = () => {
-    if (!scanResult || scanResult.discountSteps.length <= 1) return null;
+    if (!scanResult) return null;
 
     const stepsToShow = scanResult.discountSteps.filter(
-      (s) => s.ruleType !== 'base'
+      (s) => s.ruleType !== 'base' && s.ruleType !== 'floor'
     );
+    const hasFloor = scanResult.discountSteps.some((s) => s.ruleType === 'floor');
 
     return (
       <div className="mt-3 space-y-1.5">
-        {scanResult.quotaUsed > 0 && (
+        {scanResult.quotaDeductionAmount > 0 && (
           <div className="flex justify-between items-center text-sm">
             <div className="flex items-center gap-2">
               <Badge className="bg-purple-500/20 text-purple-400 border border-purple-500/30">
                 月卡抵扣
               </Badge>
-              <span className="text-slate-300">月卡免费时长抵扣</span>
+              <span className="text-slate-300">月卡免费时长抵扣 {formatHours(scanResult.quotaUsed)}</span>
             </div>
             <span className="font-mono text-purple-400">
-              -{formatCurrency(calculateParkingFee(scanResult.quotaUsed))}
+              -{formatCurrency(scanResult.quotaDeductionAmount)}
             </span>
           </div>
         )}
@@ -253,14 +260,6 @@ export const QuotaReleasePage: React.FC = () => {
               )}
               {step.ruleType === 'full_reduction' && (
                 <Badge variant="warning">满减</Badge>
-              )}
-              {step.ruleType === 'monthly_card_deduction' && (
-                <Badge className="bg-purple-500/20 text-purple-400 border border-purple-500/30">
-                  月卡抵扣
-                </Badge>
-              )}
-              {step.ruleType === 'floor' && (
-                <Badge variant="danger">兜底</Badge>
               )}
               <span className="text-slate-300">{step.ruleName}</span>
             </div>
@@ -275,6 +274,14 @@ export const QuotaReleasePage: React.FC = () => {
             </span>
           </div>
         ))}
+        {hasFloor && (
+          <div className="flex justify-between items-center text-sm">
+            <div className="flex items-center gap-2">
+              <Badge variant="warning">兜底校验</Badge>
+              <span className="text-slate-400 text-xs">金额为负兜底至0（不计入优惠）</span>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -555,25 +562,25 @@ export const QuotaReleasePage: React.FC = () => {
                       {formatHours(scanResult.parkingHours)}
                     </span>
                   </div>
-                  {scanResult.user && scanResult.quotaUsed > 0 && (
-                    <div className="flex justify-between items-center">
-                      <span className="text-slate-400">月卡抵扣</span>
-                      <Badge className="bg-purple-500/20 text-purple-400 border border-purple-500/30">
-                        {formatHours(scanResult.quotaUsed)} 免费
-                      </Badge>
-                    </div>
-                  )}
                   <div className="flex justify-between items-center">
-                    <span className="text-slate-400">基础费用</span>
+                    <span className="text-slate-400">基础费用（总时长）</span>
                     <span className="font-mono text-white">
-                      {formatCurrency(scanResult.baseAmount)}
+                      {formatCurrency(scanResult.fullBaseAmount)}
                     </span>
                   </div>
-                  {scanResult.discountAmount > 0 && (
+                  {scanResult.quotaDeductionAmount > 0 && (
                     <div className="flex justify-between items-center">
-                      <span className="text-slate-400">优惠减免</span>
+                      <span className="text-slate-400">月卡抵扣（{formatHours(scanResult.quotaUsed)}免费时长）</span>
+                      <span className="font-mono text-purple-400">
+                        -{formatCurrency(scanResult.quotaDeductionAmount)}
+                      </span>
+                    </div>
+                  )}
+                  {scanResult.couponAndReductionDiscount > 0 && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-400">优惠减免（优惠券+满减）</span>
                       <span className="font-mono text-emerald-400">
-                        -{formatCurrency(scanResult.discountAmount)}
+                        -{formatCurrency(scanResult.couponAndReductionDiscount)}
                       </span>
                     </div>
                   )}
