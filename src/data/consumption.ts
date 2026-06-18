@@ -1,5 +1,28 @@
 import { ConsumptionRecord } from '@/types';
 
+const b3CalcSteps = [
+  {
+    step: 1,
+    ruleName: '满50减15',
+    ruleType: 'full_reduction' as const,
+    beforeAmount: 60,
+    afterAmount: 45,
+    discountAmount: 15,
+    description: '满足满减条件「满 ¥50.00 减 ¥15.00」：减 ¥15.00',
+    ruleId: 'd2',
+  },
+  {
+    step: 2,
+    ruleName: 'VIP车牌专属优惠',
+    ruleType: 'coupon' as const,
+    beforeAmount: 45,
+    afterAmount: 37,
+    discountAmount: 8,
+    description: '应用优惠券「VIP车牌专属优惠」：减 ¥8.00',
+    ruleId: 'd5',
+  },
+];
+
 export const mockConsumption: ConsumptionRecord[] = [
   {
     id: 'c1',
@@ -10,6 +33,17 @@ export const mockConsumption: ConsumptionRecord[] = [
     amount: -10,
     description: '月卡免费时长抵扣2小时',
     createdAt: '2026-06-19T08:30:00',
+    calculationSteps: [
+      {
+        step: 0.5,
+        ruleName: '月卡免费时长抵扣',
+        ruleType: 'monthly_card_deduction',
+        beforeAmount: 10,
+        afterAmount: 0,
+        discountAmount: 10,
+        description: '月卡免费时长抵扣 2 小时，减免 ¥10.00',
+      },
+    ],
   },
   {
     id: 'c2',
@@ -30,6 +64,18 @@ export const mockConsumption: ConsumptionRecord[] = [
     amount: -5,
     description: '会员专享券减免',
     createdAt: '2026-06-19T10:15:00',
+    calculationSteps: [
+      {
+        step: 1,
+        ruleName: '会员专享券',
+        ruleType: 'coupon',
+        beforeAmount: 15,
+        afterAmount: 10,
+        discountAmount: 5,
+        description: '应用优惠券「会员专享券」：减 ¥5.00',
+        ruleId: 'd3',
+      },
+    ],
   },
   {
     id: 'c4',
@@ -47,29 +93,10 @@ export const mockConsumption: ConsumptionRecord[] = [
     billId: 'b3',
     billNo: 'PK2026061914000056',
     type: 'discount',
-    amount: -10,
-    description: '新用户立减券减免',
+    amount: -23,
+    description: '优惠券+满减合计减免',
     createdAt: '2026-06-19T14:00:00',
-  },
-  {
-    id: 'c6',
-    plateNumber: '京F88888',
-    billId: 'b3',
-    billNo: 'PK2026061914000056',
-    type: 'discount',
-    amount: -15,
-    description: '满50减15优惠',
-    createdAt: '2026-06-19T14:00:00',
-  },
-  {
-    id: 'c7',
-    plateNumber: '京F88888',
-    billId: 'b3',
-    billNo: 'PK2026061914000056',
-    type: 'discount',
-    amount: -5,
-    description: '会员专享券减免',
-    createdAt: '2026-06-19T14:00:00',
+    calculationSteps: b3CalcSteps,
   },
   {
     id: 'c8',

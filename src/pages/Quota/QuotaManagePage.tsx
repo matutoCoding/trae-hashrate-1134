@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
   Clock,
@@ -9,6 +9,7 @@ import {
   Pencil,
   ChevronRight,
   Calendar,
+  History,
 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -17,12 +18,12 @@ import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { useQuotaStore } from '@/store/quotaStore';
-import { MonthlyCardUser } from '@/types';
+import { MonthlyCardUser, QuotaResetLog } from '@/types';
 import {
   getQuotaUsagePercent,
   getRemainingQuota,
 } from '@/utils/quota';
-import { formatDate, formatHours } from '@/utils/format';
+import { formatDate, formatDateTime, formatHours } from '@/utils/format';
 
 const statusMap = {
   active: { label: '正常', variant: 'success' as const },
@@ -31,7 +32,7 @@ const statusMap = {
 };
 
 export const QuotaManagePage: React.FC = () => {
-  const { users, addUser, updateUser, resetAllQuotas, adjustQuota } =
+  const { users, addUser, updateUser, resetAllQuotas, adjustQuota, resetLogs, checkAndAutoReset } =
     useQuotaStore();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<MonthlyCardUser | null>(null);
@@ -48,6 +49,10 @@ export const QuotaManagePage: React.FC = () => {
     cardExpireDate: '',
     status: 'active' as MonthlyCardUser['status'],
   });
+
+  useEffect(() => {
+    checkAndAutoReset();
+  }, [checkAndAutoReset]);
 
   const activeUsers = users.filter((u) => u.status === 'active');
   const totalQuota = activeUsers.reduce((s, u) => s + u.monthlyFreeHours, 0);
@@ -251,6 +256,11 @@ export const QuotaManagePage: React.FC = () => {
                       <p className="text-xs text-slate-500 mt-0.5">
                         到期日期：{formatDate(user.cardExpireDate)}
                       </p>
+                      {user.lastResetDate && (
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          上次重置：{formatDate(user.lastResetDate)}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
@@ -329,6 +339,59 @@ export const QuotaManagePage: React.FC = () => {
           );
         })}
       </div>
+
+      <Card>
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 to-purple-500 flex items-center justify-center">
+            <History size={20} className="text-white" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-white">重置记录</h2>
+            <p className="text-sm text-slate-400">额度自动/手动重置历史记录</p>
+          </div>
+        </div>
+        {resetLogs.length === 0 ? (
+          <div className="py-12 text-center">
+            <History size={40} className="mx-auto text-slate-600 mb-3" />
+            <p className="text-slate-500 text-sm">暂无重置记录</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-700/50">
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">重置日期</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">车牌号码</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">车主姓名</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">重置前已用时长</th>
+                  <th className="text-left py-3 px-4 text-slate-400 font-medium">重置后免费时长</th>
+                </tr>
+              </thead>
+              <tbody>
+                {resetLogs.map((log) => (
+                  <tr key={log.id} className="border-b border-slate-800/50 hover:bg-slate-800/30">
+                    <td className="py-3 px-4 font-mono text-slate-300">
+                      {formatDateTime(log.resetDate)}
+                    </td>
+                    <td className="py-3 px-4 font-mono font-semibold text-white">
+                      {log.plateNumber}
+                    </td>
+                    <td className="py-3 px-4 text-slate-300">
+                      {log.ownerName}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-amber-400">
+                      {log.previousUsedHours}h
+                    </td>
+                    <td className="py-3 px-4 font-mono text-emerald-400">
+                      {log.resetMonthlyFreeHours}h
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
 
       <Modal
         open={modalOpen}

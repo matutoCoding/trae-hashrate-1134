@@ -1,3 +1,5 @@
+export type DiscountScope = 'all' | 'temporary_only' | 'monthly_excess_only' | 'specific_plates';
+
 export interface DiscountRule {
   id: string;
   name: string;
@@ -8,16 +10,29 @@ export interface DiscountRule {
   enabled: boolean;
   description: string;
   createdAt: string;
+  scope: DiscountScope;
+  applicablePlates?: string[];
 }
 
 export interface CalculationStep {
   step: number;
   ruleName: string;
-  ruleType: 'coupon' | 'full_reduction' | 'base' | 'floor';
+  ruleType: 'coupon' | 'full_reduction' | 'base' | 'floor' | 'monthly_card_deduction';
   beforeAmount: number;
   afterAmount: number;
   discountAmount: number;
   description: string;
+  ruleId?: string;
+}
+
+export interface QuotaResetLog {
+  id: string;
+  userId: string;
+  plateNumber: string;
+  ownerName: string;
+  resetDate: string;
+  previousUsedHours: number;
+  resetMonthlyFreeHours: number;
 }
 
 export interface MonthlyCardUser {
@@ -32,6 +47,17 @@ export interface MonthlyCardUser {
   status: 'active' | 'expired' | 'suspended';
 }
 
+export interface BillReconciliation {
+  baseAmount: number;
+  quotaDeduction: number;
+  couponDiscount: number;
+  fullReductionDiscount: number;
+  floorAdjustment: number;
+  totalDiscount: number;
+  finalAmount: number;
+  verificationPassed: boolean;
+}
+
 export interface Bill {
   id: string;
   billNo: string;
@@ -43,7 +69,9 @@ export interface Bill {
   discountAmount: number;
   finalAmount: number;
   quotaUsedHours?: number;
+  quotaDeductionAmount?: number;
   calculationSteps: CalculationStep[];
+  reconciliation: BillReconciliation;
   status: 'unpaid' | 'paid' | 'waived';
   createdAt: string;
 }
@@ -57,4 +85,11 @@ export interface ConsumptionRecord {
   amount: number;
   description: string;
   createdAt: string;
+  calculationSteps?: CalculationStep[];
+}
+
+export interface DiscountContext {
+  isMonthlyCard: boolean;
+  isExcessParking: boolean;
+  plateNumber: string;
 }

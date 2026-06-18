@@ -10,6 +10,7 @@ import {
   Clock,
   DollarSign,
   Car,
+  Layers,
 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -24,7 +25,7 @@ import {
   TableCell,
 } from '@/components/ui/Table';
 import { useConsumptionStore } from '@/store/consumptionStore';
-import { ConsumptionRecord } from '@/types';
+import { ConsumptionRecord, CalculationStep } from '@/types';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
 const typeMap = {
@@ -43,6 +44,14 @@ const typeMap = {
     variant: 'success' as const,
     icon: <Tag size={14} />,
   },
+};
+
+const stepRuleTypeMap: Record<CalculationStep['ruleType'], { label: string; variant: 'info' | 'warning' | 'default' | 'danger' }> = {
+  coupon: { label: '优惠券', variant: 'info' },
+  full_reduction: { label: '满减', variant: 'warning' },
+  monthly_card_deduction: { label: '月卡抵扣', variant: 'default' },
+  floor: { label: '兜底', variant: 'danger' },
+  base: { label: '基础', variant: 'default' },
 };
 
 export const ConsumptionPage: React.FC = () => {
@@ -91,15 +100,40 @@ export const ConsumptionPage: React.FC = () => {
   );
 
   const handleExport = () => {
-    const headers = ['时间', '车牌号', '账单号', '类型', '金额', '描述'];
-    const rows = filteredRecords.map((r) => [
-      formatDateTime(r.createdAt),
-      r.plateNumber,
-      r.billNo,
-      typeMap[r.type].label,
-      formatCurrency(r.amount),
-      r.description,
-    ]);
+    const headers = ['时间', '车牌号', '账单号', '类型', '金额', '描述', '计算步骤编号', '步骤名称', '步骤类型', '步骤减免金额', '步骤描述'];
+    const rows: string[][] = [];
+    filteredRecords.forEach((r) => {
+      rows.push([
+        formatDateTime(r.createdAt),
+        r.plateNumber,
+        r.billNo,
+        typeMap[r.type].label,
+        formatCurrency(r.amount),
+        r.description,
+        '',
+        '',
+        '',
+        '',
+        '',
+      ]);
+      if (r.calculationSteps && r.calculationSteps.length > 0) {
+        r.calculationSteps.forEach((step) => {
+          rows.push([
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            String(step.step),
+            step.ruleName,
+            stepRuleTypeMap[step.ruleType]?.label || step.ruleType,
+            formatCurrency(step.discountAmount),
+            step.description,
+          ]);
+        });
+      }
+    });
     const csv =
       headers.join(',') +
       '\n' +
@@ -237,6 +271,7 @@ export const ConsumptionPage: React.FC = () => {
               const isFirstOfBill =
                 billGroup && billGroup[0]?.id === record.id;
               const isExpanded = expandedBill === record.billId;
+              const hasSteps = record.calculationSteps && record.calculationSteps.length > 0;
 
               return (
                 <React.Fragment key={record.id}>
@@ -293,6 +328,11 @@ export const ConsumptionPage: React.FC = () => {
                     </TableCell>
                     <TableCell className="text-slate-400 text-sm">
                       {record.description}
+                      {hasSteps && (
+                        <span className="ml-2 text-xs text-slate-500">
+                          ({record.calculationSteps!.length}步计算)
+                        </span>
+                      )}
                     </TableCell>
                   </TableRow>
                   {isFirstOfBill && isExpanded && billGroup && (
@@ -307,34 +347,67 @@ export const ConsumptionPage: React.FC = () => {
                             同账单明细（{billGroup.length}条）
                           </p>
                           {billGroup.map((item, i) => (
-                            <div
-                              key={item.id}
-                              className="flex items-center justify-between p-2 rounded bg-slate-800/50"
-                            >
-                              <div className="flex items-center gap-3">
-                                <span className="text-xs text-slate-500 w-5 text-center">
-                                  {i + 1}
-                                </span>
-                                <Badge
-                                  variant={typeMap[item.type].variant}
+                            <React.Fragment key={item.id}>
+                              <div className="flex items-center justify-between p-2 rounded bg-slate-800/50">
+                                <div className="flex items-center gap-3">
+                                  <span className="text-xs text-slate-500 w-5 text-center">
+                                    {i + 1}
+                                  </span>
+                                  <Badge
+                                    variant={typeMap[item.type].variant}
+                                  >
+                                    {typeMap[item.type].label}
+                                  </Badge>
+                                  <span className="text-sm text-slate-300">
+                                    {item.description}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`font-mono font-semibold text-sm ${
+                                    item.amount >= 0
+                                      ? 'text-white'
+                                      : 'text-emerald-400'
+                                  }`}
                                 >
-                                  {typeMap[item.type].label}
-                                </Badge>
-                                <span className="text-sm text-slate-300">
-                                  {item.description}
+                                  {item.amount >= 0 ? '+' : ''}
+                                  {formatCurrency(item.amount)}
                                 </span>
                               </div>
-                              <span
-                                className={`font-mono font-semibold text-sm ${
-                                  item.amount >= 0
-                                    ? 'text-white'
-                                    : 'text-emerald-400'
-                                }`}
-                              >
-                                {item.amount >= 0 ? '+' : ''}
-                                {formatCurrency(item.amount)}
-                              </span>
-                            </div>
+                              {item.calculationSteps && item.calculationSteps.length > 0 && (
+                                <div className="ml-8 mt-1 mb-2 space-y-1">
+                                  <div className="flex items-center gap-1 text-xs text-slate-500 mb-1">
+                                    <Layers size={12} />
+                                    计算步骤明细
+                                  </div>
+                                  {item.calculationSteps.map((step) => (
+                                    <div
+                                      key={`${item.id}-step-${step.step}`}
+                                      className="flex items-center justify-between py-1.5 px-3 rounded bg-slate-800/30 border border-slate-700/30"
+                                    >
+                                      <div className="flex items-center gap-3">
+                                        <span className="text-xs font-mono text-slate-500 w-6 text-center">
+                                          #{step.step}
+                                        </span>
+                                        <span className="text-sm text-slate-300">
+                                          {step.ruleName}
+                                        </span>
+                                        <Badge variant={stepRuleTypeMap[step.ruleType]?.variant || 'default'}>
+                                          {stepRuleTypeMap[step.ruleType]?.label || step.ruleType}
+                                        </Badge>
+                                      </div>
+                                      <div className="flex items-center gap-4">
+                                        <span className="text-xs text-slate-400 max-w-xs truncate">
+                                          {step.description}
+                                        </span>
+                                        <span className="font-mono text-sm text-emerald-400 min-w-[80px] text-right">
+                                          -{formatCurrency(step.discountAmount)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </React.Fragment>
                           ))}
                           <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-700/50">
                             <span className="text-sm text-slate-400">

@@ -1,21 +1,24 @@
 import { create } from 'zustand';
-import { MonthlyCardUser } from '@/types';
+import { MonthlyCardUser, QuotaResetLog } from '@/types';
 import { mockMonthlyUsers } from '@/data/users';
-import { resetMonthlyQuota } from '@/utils/quota';
+import { checkAndResetExpiredQuotas, resetMonthlyQuota } from '@/utils/quota';
 import { generateId } from '@/utils/format';
 
 interface QuotaStore {
   users: MonthlyCardUser[];
+  resetLogs: QuotaResetLog[];
   addUser: (user: Omit<MonthlyCardUser, 'id' | 'lastResetDate'>) => void;
   updateUser: (id: string, updates: Partial<MonthlyCardUser>) => void;
   deductUserQuota: (id: string, hours: number) => number;
   resetAllQuotas: () => void;
+  checkAndAutoReset: () => void;
   findUserByPlate: (plateNumber: string) => MonthlyCardUser | undefined;
   adjustQuota: (id: string, additionalHours: number) => void;
 }
 
 export const useQuotaStore = create<QuotaStore>((set, get) => ({
   users: mockMonthlyUsers,
+  resetLogs: [],
   addUser: (user) =>
     set((state) => ({
       users: [
@@ -51,9 +54,22 @@ export const useQuotaStore = create<QuotaStore>((set, get) => ({
     return actualDeducted;
   },
   resetAllQuotas: () =>
-    set((state) => ({
-      users: resetMonthlyQuota(state.users),
-    })),
+    set((state) => {
+      const { updatedUsers, resetLogs: newLogs } = resetMonthlyQuota(state.users);
+      return {
+        users: updatedUsers,
+        resetLogs: [...newLogs, ...state.resetLogs],
+      };
+    }),
+  checkAndAutoReset: () =>
+    set((state) => {
+      const { updatedUsers, resetLogs: newLogs } = checkAndResetExpiredQuotas(state.users);
+      if (newLogs.length === 0) return state;
+      return {
+        users: updatedUsers,
+        resetLogs: [...newLogs, ...state.resetLogs],
+      };
+    }),
   findUserByPlate: (plateNumber) =>
     get().users.find(
       (u) => u.plateNumber.toLowerCase() === plateNumber.toLowerCase()

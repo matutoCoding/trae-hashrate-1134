@@ -1,4 +1,5 @@
-import { MonthlyCardUser } from '@/types';
+import { MonthlyCardUser, QuotaResetLog } from '@/types';
+import { generateId } from '@/utils/format';
 
 export function deductQuota(
   user: MonthlyCardUser,
@@ -31,15 +32,63 @@ export function deductQuota(
   };
 }
 
+export function checkAndResetExpiredQuotas(
+  users: MonthlyCardUser[]
+): { updatedUsers: MonthlyCardUser[]; resetLogs: QuotaResetLog[] } {
+  const resetLogs: QuotaResetLog[] = [];
+  const today = new Date().toISOString().split('T')[0];
+
+  const updatedUsers = users.map((user) => {
+    if (user.status !== 'active') return user;
+    if (!shouldResetQuota(user)) return user;
+
+    const log: QuotaResetLog = {
+      id: generateId(),
+      userId: user.id,
+      plateNumber: user.plateNumber,
+      ownerName: user.ownerName,
+      resetDate: today,
+      previousUsedHours: user.usedHoursThisMonth,
+      resetMonthlyFreeHours: user.monthlyFreeHours,
+    };
+    resetLogs.push(log);
+
+    return {
+      ...user,
+      usedHoursThisMonth: 0,
+      lastResetDate: today,
+    };
+  });
+
+  return { updatedUsers, resetLogs };
+}
+
 export function resetMonthlyQuota(
   users: MonthlyCardUser[]
-): MonthlyCardUser[] {
+): { updatedUsers: MonthlyCardUser[]; resetLogs: QuotaResetLog[] } {
   const today = new Date().toISOString().split('T')[0];
-  return users.map((user) => ({
-    ...user,
-    usedHoursThisMonth: 0,
-    lastResetDate: today,
-  }));
+  const resetLogs: QuotaResetLog[] = [];
+
+  const updatedUsers = users.map((user) => {
+    const log: QuotaResetLog = {
+      id: generateId(),
+      userId: user.id,
+      plateNumber: user.plateNumber,
+      ownerName: user.ownerName,
+      resetDate: today,
+      previousUsedHours: user.usedHoursThisMonth,
+      resetMonthlyFreeHours: user.monthlyFreeHours,
+    };
+    resetLogs.push(log);
+
+    return {
+      ...user,
+      usedHoursThisMonth: 0,
+      lastResetDate: today,
+    };
+  });
+
+  return { updatedUsers, resetLogs };
 }
 
 export function getRemainingQuota(user: MonthlyCardUser): number {

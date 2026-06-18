@@ -31,7 +31,7 @@ import { useBillStore } from '@/store/billStore';
 import { useDiscountStore } from '@/store/discountStore';
 import { useQuotaStore } from '@/store/quotaStore';
 import { useConsumptionStore } from '@/store/consumptionStore';
-import { Bill } from '@/types';
+import { Bill, DiscountContext } from '@/types';
 import {
   formatCurrency,
   formatDateTime,
@@ -41,6 +41,8 @@ import {
 import {
   calculateWithDiscounts,
   calculateParkingFee,
+  buildReconciliation,
+  addMonthlyCardDeductionStep,
 } from '@/utils/calculator';
 import { deductQuota } from '@/utils/quota';
 
@@ -74,11 +76,15 @@ export const BillsPage: React.FC = () => {
     const baseAmount = calculateParkingFee(parkingHours);
     let finalBaseAmount = baseAmount;
     let quotaUsedHours = 0;
+    let quotaDeductionAmount = 0;
 
     const monthlyUser = findUserByPlate(formData.plateNumber);
-    if (monthlyUser && monthlyUser.status === 'active') {
+    const isMonthlyCard = !!(monthlyUser && monthlyUser.status === 'active');
+
+    if (isMonthlyCard) {
       const quotaResult = deductQuota(monthlyUser, parkingHours);
       quotaUsedHours = quotaResult.quotaUsed;
+      quotaDeductionAmount = baseAmount - (quotaResult.billableHours > 0 ? calculateParkingFee(quotaResult.billableHours) : 0);
       if (quotaResult.billableHours > 0) {
         finalBaseAmount = calculateParkingFee(quotaResult.billableHours);
       } else {
@@ -86,24 +92,31 @@ export const BillsPage: React.FC = () => {
       }
     }
 
-    const discountResult = calculateWithDiscounts(finalBaseAmount, rules);
+    const ctx: DiscountContext = {
+      isMonthlyCard,
+      isExcessParking: isMonthlyCard && quotaUsedHours > 0,
+      plateNumber: formData.plateNumber.toUpperCase(),
+    };
 
-    const calculationSteps = [
-      ...(quotaUsedHours > 0
-        ? [
-            {
-              step: 0.5,
-              ruleName: '月卡免费时长抵扣',
-              ruleType: 'coupon' as const,
-              beforeAmount: baseAmount,
-              afterAmount: finalBaseAmount,
-              discountAmount: baseAmount - finalBaseAmount,
-              description: `月卡免费时长抵扣 ${formatHours(quotaUsedHours)}，计费时长 ${formatHours(parkingHours - quotaUsedHours)}`,
-            },
-          ]
-        : []),
-      ...discountResult.steps,
-    ];
+    const discountResult = calculateWithDiscounts(finalBaseAmount, rules, ctx);
+
+    let calculationSteps = [...discountResult.steps];
+    if (quotaUsedHours > 0) {
+      calculationSteps = addMonthlyCardDeductionStep(
+        calculationSteps,
+        quotaUsedHours,
+        quotaDeductionAmount,
+        baseAmount,
+        finalBaseAmount
+      );
+    }
+
+    const reconciliation = buildReconciliation(
+      baseAmount,
+      calculationSteps,
+      quotaDeductionAmount,
+      discountResult.finalAmount
+    );
 
     const newBill = addBill({
       plateNumber: formData.plateNumber.toUpperCase(),
@@ -115,7 +128,9 @@ export const BillsPage: React.FC = () => {
         baseAmount - discountResult.finalAmount + (baseAmount - finalBaseAmount),
       finalAmount: discountResult.finalAmount,
       quotaUsedHours: quotaUsedHours || undefined,
+      quotaDeductionAmount: quotaDeductionAmount || undefined,
       calculationSteps,
+      reconciliation,
     });
 
     if (monthlyUser && quotaUsedHours > 0) {
@@ -157,6 +172,7 @@ export const BillsPage: React.FC = () => {
             type: 'discount',
             amount: -step.discountAmount,
             description: step.ruleName,
+            calculationSteps: calculationSteps,
           });
         }
       });
@@ -402,8 +418,17 @@ export const BillsPage: React.FC = () => {
                       <span className="text-sm text-slate-300">
                         {step.ruleName}
                       </span>
-                      {step.discountAmount > 0 && (
+                      {step.discountAmount > 0 && step.ruleType === 'monthly_card_deduction' && (
+                        <Badge variant="info" className="bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">月卡抵扣</Badge>
+                      )}
+                      {step.discountAmount > 0 && step.ruleType === 'coupon' && (
                         <Badge variant="success">优惠</Badge>
+                      )}
+                      {step.discountAmount > 0 && step.ruleType === 'full_reduction' && (
+                        <Badge variant="success">优惠</Badge>
+                      )}
+                      {step.discountAmount > 0 && step.ruleType === 'floor' && (
+                        <Badge variant="warning">兜底</Badge>
                       )}
                     </div>
                     <div className="flex items-center gap-2">
@@ -420,6 +445,52 @@ export const BillsPage: React.FC = () => {
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div>
+              <div className="flex items-center gap-2 mb-3">
+                <h4 className="text-sm font-semibold text-white">对账视图</h4>
+                {selectedBill.reconciliation.verificationPassed ? (
+                  <Badge variant="success">
+                    <CheckCircle size={12} />
+                    校验通过
+                  </Badge>
+                ) : (
+                  <Badge variant="danger">
+                    <XCircle size={12} />
+                    校验未通过
+                  </Badge>
+                )}
+              </div>
+              <div className="rounded-xl overflow-hidden border border-slate-700/50">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-slate-800/80">
+                      <th className="px-3 py-2 text-left text-slate-400 font-medium">基础费用</th>
+                      <th className="px-3 py-2 text-left text-slate-400 font-medium">月卡抵扣</th>
+                      <th className="px-3 py-2 text-left text-slate-400 font-medium">优惠券减免</th>
+                      <th className="px-3 py-2 text-left text-slate-400 font-medium">满减减免</th>
+                      <th className="px-3 py-2 text-left text-slate-400 font-medium">兜底调整</th>
+                      <th className="px-3 py-2 text-left text-slate-400 font-medium">优惠合计</th>
+                      <th className="px-3 py-2 text-right text-slate-400 font-medium">实付金额</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="bg-slate-800/40">
+                      <td className="px-3 py-2 font-mono text-white">{formatCurrency(selectedBill.reconciliation.baseAmount)}</td>
+                      <td className="px-3 py-2 font-mono text-indigo-400">-{formatCurrency(selectedBill.reconciliation.quotaDeduction)}</td>
+                      <td className="px-3 py-2 font-mono text-emerald-400">-{formatCurrency(selectedBill.reconciliation.couponDiscount)}</td>
+                      <td className="px-3 py-2 font-mono text-emerald-400">-{formatCurrency(selectedBill.reconciliation.fullReductionDiscount)}</td>
+                      <td className="px-3 py-2 font-mono text-amber-400">+{formatCurrency(selectedBill.reconciliation.floorAdjustment)}</td>
+                      <td className="px-3 py-2 font-mono text-blue-400">{formatCurrency(selectedBill.reconciliation.totalDiscount)}</td>
+                      <td className="px-3 py-2 font-mono font-bold text-white text-right">{formatCurrency(selectedBill.reconciliation.finalAmount)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-2 text-xs text-slate-500 font-mono">
+                {formatCurrency(selectedBill.reconciliation.baseAmount)} - {formatCurrency(selectedBill.reconciliation.quotaDeduction)}（月卡抵扣） - {formatCurrency(selectedBill.reconciliation.couponDiscount)}（优惠券） - {formatCurrency(selectedBill.reconciliation.fullReductionDiscount)}（满减） + {formatCurrency(selectedBill.reconciliation.floorAdjustment)}（兜底调整） = {formatCurrency(selectedBill.reconciliation.finalAmount)}
+              </p>
             </div>
 
             <div className="p-5 rounded-xl bg-gradient-to-br from-emerald-500/10 to-teal-500/10 border border-emerald-500/30 flex items-center justify-between">

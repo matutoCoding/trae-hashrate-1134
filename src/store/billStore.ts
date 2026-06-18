@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Bill, CalculationStep } from '@/types';
+import { Bill, CalculationStep, BillReconciliation } from '@/types';
 import { mockBills } from '@/data/bills';
 import { generateBillNo, generateId } from '@/utils/format';
 
@@ -14,7 +14,9 @@ interface BillStore {
     discountAmount: number;
     finalAmount: number;
     quotaUsedHours?: number;
+    quotaDeductionAmount?: number;
     calculationSteps: CalculationStep[];
+    reconciliation: BillReconciliation;
   }) => Bill;
   updateBillStatus: (id: string, status: Bill['status']) => void;
   getBillById: (id: string) => Bill | undefined;

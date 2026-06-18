@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
 import {
   GripVertical,
   Plus,
@@ -10,16 +9,29 @@ import {
   AlertTriangle,
   ToggleLeft,
   ToggleRight,
+  Car,
 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
+import { motion } from 'framer-motion';
 import { Select } from '@/components/ui/Select';
 import { useDiscountStore } from '@/store/discountStore';
-import { DiscountRule } from '@/types';
+import { DiscountRule, DiscountScope } from '@/types';
 import { formatCurrency } from '@/utils/format';
+
+const SCOPE_OPTIONS: { value: DiscountScope; label: string; badge: string }[] = [
+  { value: 'all', label: '全部车辆', badge: '全部' },
+  { value: 'temporary_only', label: '仅临停车', badge: '临停车' },
+  { value: 'monthly_excess_only', label: '仅月卡超额', badge: '月卡超额' },
+  { value: 'specific_plates', label: '指定车牌', badge: '指定车牌' },
+];
+
+const getScopeBadge = (scope: DiscountScope): string => {
+  return SCOPE_OPTIONS.find((o) => o.value === scope)?.badge ?? '全部';
+};
 
 export const DiscountConfigPage: React.FC = () => {
   const { rules, addRule, updateRule, deleteRule, toggleRule, reorderRules } =
@@ -33,6 +45,8 @@ export const DiscountConfigPage: React.FC = () => {
     threshold: '',
     description: '',
     enabled: true,
+    scope: 'all' as DiscountScope,
+    applicablePlates: '',
   });
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
 
@@ -48,6 +62,8 @@ export const DiscountConfigPage: React.FC = () => {
         threshold: rule.threshold?.toString() || '',
         description: rule.description,
         enabled: rule.enabled,
+        scope: rule.scope,
+        applicablePlates: rule.applicablePlates?.join(', ') || '',
       });
     } else {
       setEditingRule(null);
@@ -58,6 +74,8 @@ export const DiscountConfigPage: React.FC = () => {
         threshold: '',
         description: '',
         enabled: true,
+        scope: 'all',
+        applicablePlates: '',
       });
     }
     setModalOpen(true);
@@ -72,6 +90,14 @@ export const DiscountConfigPage: React.FC = () => {
       order: editingRule ? editingRule.order : rules.length + 1,
       enabled: formData.enabled,
       description: formData.description,
+      scope: formData.scope,
+      applicablePlates:
+        formData.scope === 'specific_plates' && formData.applicablePlates.trim()
+          ? formData.applicablePlates
+              .split(',')
+              .map((p) => p.trim())
+              .filter(Boolean)
+          : undefined,
     };
 
     if (editingRule) {
@@ -179,6 +205,7 @@ export const DiscountConfigPage: React.FC = () => {
                   >
                     {rule.type === 'coupon' ? '优惠券' : '满减'}
                   </Badge>
+                  <Badge variant="default">{getScopeBadge(rule.scope)}</Badge>
                   {!rule.enabled && (
                     <Badge variant="default">已停用</Badge>
                   )}
@@ -199,6 +226,21 @@ export const DiscountConfigPage: React.FC = () => {
                     创建于 {rule.createdAt}
                   </span>
                 </div>
+                {rule.scope === 'specific_plates' && rule.applicablePlates && rule.applicablePlates.length > 0 && (
+                  <div className="flex items-center gap-2 mt-2">
+                    <Car size={14} className="text-slate-400 flex-shrink-0" />
+                    <div className="flex flex-wrap gap-1">
+                      {rule.applicablePlates.map((plate) => (
+                        <span
+                          key={plate}
+                          className="inline-block px-2 py-0.5 text-xs font-mono rounded bg-slate-700/60 text-slate-300 border border-slate-600/50"
+                        >
+                          {plate}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -293,6 +335,34 @@ export const DiscountConfigPage: React.FC = () => {
               />
             )}
           </div>
+          <Select
+            label="适用范围"
+            value={formData.scope}
+            onChange={(e) =>
+              setFormData({
+                ...formData,
+                scope: e.target.value as DiscountScope,
+                applicablePlates:
+                  e.target.value !== 'specific_plates'
+                    ? ''
+                    : formData.applicablePlates,
+              })
+            }
+            options={SCOPE_OPTIONS.map((o) => ({
+              value: o.value,
+              label: o.label,
+            }))}
+          />
+          {formData.scope === 'specific_plates' && (
+            <Input
+              label="适用车牌（逗号分隔）"
+              placeholder="如：京A12345, 沪B67890"
+              value={formData.applicablePlates}
+              onChange={(e) =>
+                setFormData({ ...formData, applicablePlates: e.target.value })
+              }
+            />
+          )}
           <Input
             label="规则描述"
             placeholder="详细描述该优惠规则的使用场景"

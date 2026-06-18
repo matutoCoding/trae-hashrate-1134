@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CarFront,
@@ -21,8 +21,14 @@ import { useDiscountStore } from '@/store/discountStore';
 import { useBillStore } from '@/store/billStore';
 import { useConsumptionStore } from '@/store/consumptionStore';
 import { formatCurrency, formatHours } from '@/utils/format';
-import { calculateParkingFee, calculateWithDiscounts } from '@/utils/calculator';
+import {
+  calculateParkingFee,
+  calculateWithDiscounts,
+  addMonthlyCardDeductionStep,
+  buildReconciliation,
+} from '@/utils/calculator';
 import { deductQuota, getRemainingQuota } from '@/utils/quota';
+import { DiscountContext, CalculationStep } from '@/types';
 
 type ReleaseStatus =
   | 'idle'
@@ -32,7 +38,7 @@ type ReleaseStatus =
   | 'released';
 
 export const QuotaReleasePage: React.FC = () => {
-  const { findUserByPlate, deductUserQuota } = useQuotaStore();
+  const { findUserByPlate, deductUserQuota, checkAndAutoReset } = useQuotaStore();
   const { rules } = useDiscountStore();
   const { addBill } = useBillStore();
   const { addRecords } = useConsumptionStore();
@@ -48,7 +54,13 @@ export const QuotaReleasePage: React.FC = () => {
     baseAmount: number;
     finalAmount: number;
     discountAmount: number;
+    discountSteps: CalculationStep[];
+    discountContext: DiscountContext;
   } | null>(null);
+
+  useEffect(() => {
+    checkAndAutoReset();
+  }, [checkAndAutoReset]);
 
   const handleScan = () => {
     if (!plateInput || !entryTimeInput) return;
@@ -63,8 +75,15 @@ export const QuotaReleasePage: React.FC = () => {
         Math.ceil(((now.getTime() - entry.getTime()) / 3600000) * 2) / 2
       );
 
+      const remaining = user ? getRemainingQuota(user) : 0;
+
+      const discountContext: DiscountContext = {
+        isMonthlyCard: !!user && user.status === 'active',
+        isExcessParking: !!user && remaining < parkingHours,
+        plateNumber: plateInput.toUpperCase(),
+      };
+
       if (user && user.status === 'active') {
-        const remaining = getRemainingQuota(user);
         const result = deductQuota(user, parkingHours);
 
         if (remaining >= parkingHours) {
@@ -75,7 +94,7 @@ export const QuotaReleasePage: React.FC = () => {
 
         const baseAmount =
           result.billableHours > 0 ? calculateParkingFee(result.billableHours) : 0;
-        const discountResult = calculateWithDiscounts(baseAmount, rules);
+        const discountResult = calculateWithDiscounts(baseAmount, rules, discountContext);
 
         setScanResult({
           user,
@@ -85,11 +104,13 @@ export const QuotaReleasePage: React.FC = () => {
           baseAmount,
           finalAmount: discountResult.finalAmount,
           discountAmount: discountResult.totalDiscount + (calculateParkingFee(result.quotaUsed)),
+          discountSteps: discountResult.steps,
+          discountContext,
         });
       } else {
         setStatus('need_pay');
         const baseAmount = calculateParkingFee(parkingHours);
-        const discountResult = calculateWithDiscounts(baseAmount, rules);
+        const discountResult = calculateWithDiscounts(baseAmount, rules, discountContext);
 
         setScanResult({
           user: null,
@@ -99,6 +120,8 @@ export const QuotaReleasePage: React.FC = () => {
           baseAmount,
           finalAmount: discountResult.finalAmount,
           discountAmount: discountResult.totalDiscount,
+          discountSteps: discountResult.steps,
+          discountContext,
         });
       }
     }, 1000);
@@ -111,36 +134,43 @@ export const QuotaReleasePage: React.FC = () => {
       deductUserQuota(scanResult.user.id, scanResult.quotaUsed);
     }
 
-    const calculationSteps = [
-      ...(scanResult.quotaUsed > 0
-        ? [
-            {
-              step: 0.5,
-              ruleName: '月卡免费时长抵扣',
-              ruleType: 'coupon' as const,
-              beforeAmount: calculateParkingFee(scanResult.parkingHours),
-              afterAmount: scanResult.baseAmount,
-              discountAmount:
-                calculateParkingFee(scanResult.parkingHours) -
-                scanResult.baseAmount,
-              description: `月卡免费时长抵扣 ${formatHours(scanResult.quotaUsed)}`,
-            },
-          ]
-        : []),
-      ...calculateWithDiscounts(scanResult.baseAmount, rules).steps,
-    ];
+    const fullBaseAmount = calculateParkingFee(scanResult.parkingHours);
+    const quotaDeductionAmount = scanResult.quotaUsed > 0
+      ? fullBaseAmount - scanResult.baseAmount
+      : 0;
+
+    let calculationSteps = scanResult.discountSteps;
+
+    if (scanResult.quotaUsed > 0) {
+      calculationSteps = addMonthlyCardDeductionStep(
+        calculationSteps,
+        scanResult.quotaUsed,
+        quotaDeductionAmount,
+        fullBaseAmount,
+        scanResult.baseAmount
+      );
+    }
+
+    const reconciliation = buildReconciliation(
+      fullBaseAmount,
+      calculationSteps,
+      quotaDeductionAmount,
+      scanResult.finalAmount
+    );
 
     const bill = addBill({
       plateNumber: plateInput.toUpperCase(),
       entryTime: entryTimeInput,
       exitTime: new Date().toISOString(),
       parkingHours: scanResult.parkingHours,
-      baseAmount: calculateParkingFee(scanResult.parkingHours),
+      baseAmount: fullBaseAmount,
       discountAmount:
-        calculateParkingFee(scanResult.parkingHours) - scanResult.finalAmount,
+        fullBaseAmount - scanResult.finalAmount,
       finalAmount: scanResult.finalAmount,
       quotaUsedHours: scanResult.quotaUsed || undefined,
+      quotaDeductionAmount: quotaDeductionAmount || undefined,
       calculationSteps,
+      reconciliation,
     });
 
     const consumptionRecords: any[] = [];
@@ -149,7 +179,7 @@ export const QuotaReleasePage: React.FC = () => {
       billId: bill.id,
       billNo: bill.billNo,
       type: 'parking_fee',
-      amount: calculateParkingFee(scanResult.parkingHours),
+      amount: fullBaseAmount,
       description: `停车${formatHours(scanResult.parkingHours)}基础费用`,
     });
     if (scanResult.quotaUsed > 0) {
@@ -158,10 +188,23 @@ export const QuotaReleasePage: React.FC = () => {
         billId: bill.id,
         billNo: bill.billNo,
         type: 'quota_deduction',
-        amount: -(
-          calculateParkingFee(scanResult.parkingHours) - scanResult.baseAmount
-        ),
+        amount: -(fullBaseAmount - scanResult.baseAmount),
         description: `月卡免费时长抵扣${formatHours(scanResult.quotaUsed)}`,
+      });
+    }
+
+    const discountSteps = scanResult.discountSteps.filter(
+      (s) => s.discountAmount > 0 && s.ruleType !== 'base'
+    );
+    if (discountSteps.length > 0) {
+      consumptionRecords.push({
+        plateNumber: bill.plateNumber,
+        billId: bill.id,
+        billNo: bill.billNo,
+        type: 'discount',
+        amount: -scanResult.discountAmount + (quotaDeductionAmount > 0 ? 0 : 0),
+        description: `优惠减免共${discountSteps.length}项`,
+        calculationSteps: discountSteps,
       });
     }
 
@@ -174,6 +217,62 @@ export const QuotaReleasePage: React.FC = () => {
     setScanResult(null);
     setPlateInput('');
     setEntryTimeInput('');
+  };
+
+  const renderDiscountSteps = () => {
+    if (!scanResult || scanResult.discountSteps.length <= 1) return null;
+
+    const stepsToShow = scanResult.discountSteps.filter(
+      (s) => s.ruleType !== 'base'
+    );
+
+    return (
+      <div className="mt-3 space-y-1.5">
+        {scanResult.quotaUsed > 0 && (
+          <div className="flex justify-between items-center text-sm">
+            <div className="flex items-center gap-2">
+              <Badge className="bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                月卡抵扣
+              </Badge>
+              <span className="text-slate-300">月卡免费时长抵扣</span>
+            </div>
+            <span className="font-mono text-purple-400">
+              -{formatCurrency(calculateParkingFee(scanResult.quotaUsed))}
+            </span>
+          </div>
+        )}
+        {stepsToShow.map((step) => (
+          <div key={step.step} className="flex justify-between items-center text-sm">
+            <div className="flex items-center gap-2">
+              {step.ruleType === 'coupon' && (
+                <Badge variant="info">优惠券</Badge>
+              )}
+              {step.ruleType === 'full_reduction' && (
+                <Badge variant="warning">满减</Badge>
+              )}
+              {step.ruleType === 'monthly_card_deduction' && (
+                <Badge className="bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                  月卡抵扣
+                </Badge>
+              )}
+              {step.ruleType === 'floor' && (
+                <Badge variant="danger">兜底</Badge>
+              )}
+              <span className="text-slate-300">{step.ruleName}</span>
+            </div>
+            <span
+              className={`font-mono ${
+                step.discountAmount > 0 ? 'text-emerald-400' : 'text-slate-500'
+              }`}
+            >
+              {step.discountAmount > 0
+                ? `-${formatCurrency(step.discountAmount)}`
+                : '跳过'}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
   };
 
   return (
@@ -455,7 +554,7 @@ export const QuotaReleasePage: React.FC = () => {
                   {scanResult.user && scanResult.quotaUsed > 0 && (
                     <div className="flex justify-between items-center">
                       <span className="text-slate-400">月卡抵扣</span>
-                      <Badge variant="info">
+                      <Badge className="bg-purple-500/20 text-purple-400 border border-purple-500/30">
                         {formatHours(scanResult.quotaUsed)} 免费
                       </Badge>
                     </div>
@@ -474,6 +573,7 @@ export const QuotaReleasePage: React.FC = () => {
                       </span>
                     </div>
                   )}
+                  {renderDiscountSteps()}
                   <div className="flex justify-between items-center pt-3 border-t border-slate-700/50">
                     <span className="text-white font-medium">应付金额</span>
                     <span className="text-3xl font-bold font-mono text-amber-400">
