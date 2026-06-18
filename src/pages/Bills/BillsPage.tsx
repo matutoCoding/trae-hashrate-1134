@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
   FileText,
@@ -55,9 +55,13 @@ const statusMap = {
 export const BillsPage: React.FC = () => {
   const { bills, addBill, updateBillStatus } = useBillStore();
   const { rules } = useDiscountStore();
-  const { findUserByPlate, deductUserQuota } = useQuotaStore();
+  const { findUserByPlate, deductUserQuota, checkAndAutoReset } = useQuotaStore();
   const { addRecords } = useConsumptionStore();
   const [selectedBill, setSelectedBill] = useState<Bill | null>(null);
+
+  useEffect(() => {
+    checkAndAutoReset();
+  }, []);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [formData, setFormData] = useState({
     plateNumber: '',
@@ -66,6 +70,8 @@ export const BillsPage: React.FC = () => {
   });
 
   const handleGenerateBill = () => {
+    checkAndAutoReset();
+
     const entry = new Date(formData.entryTime);
     const exit = new Date(formData.exitTime);
     const parkingHours = Math.max(
@@ -76,7 +82,9 @@ export const BillsPage: React.FC = () => {
     const baseAmount = calculateParkingFee(parkingHours);
     let finalBaseAmount = baseAmount;
     let quotaUsedHours = 0;
+    let billableHours = 0;
     let quotaDeductionAmount = 0;
+    let monthlyCardDeductionStep: any = null;
 
     const monthlyUser = findUserByPlate(formData.plateNumber);
     const isMonthlyCard = !!(monthlyUser && monthlyUser.status === 'active');
@@ -84,17 +92,14 @@ export const BillsPage: React.FC = () => {
     if (isMonthlyCard) {
       const quotaResult = deductQuota(monthlyUser, parkingHours);
       quotaUsedHours = quotaResult.quotaUsed;
-      quotaDeductionAmount = baseAmount - (quotaResult.billableHours > 0 ? calculateParkingFee(quotaResult.billableHours) : 0);
-      if (quotaResult.billableHours > 0) {
-        finalBaseAmount = calculateParkingFee(quotaResult.billableHours);
-      } else {
-        finalBaseAmount = 0;
-      }
+      billableHours = quotaResult.billableHours;
+      finalBaseAmount = billableHours > 0 ? calculateParkingFee(billableHours) : 0;
+      quotaDeductionAmount = baseAmount - finalBaseAmount;
     }
 
     const ctx: DiscountContext = {
       isMonthlyCard,
-      isExcessParking: isMonthlyCard && quotaUsedHours > 0,
+      isExcessParking: isMonthlyCard && billableHours > 0,
       plateNumber: formData.plateNumber.toUpperCase(),
     };
 
@@ -109,6 +114,9 @@ export const BillsPage: React.FC = () => {
         baseAmount,
         finalBaseAmount
       );
+      monthlyCardDeductionStep = calculationSteps.find(
+        (s) => s.ruleType === 'monthly_card_deduction'
+      );
     }
 
     const reconciliation = buildReconciliation(
@@ -118,14 +126,15 @@ export const BillsPage: React.FC = () => {
       discountResult.finalAmount
     );
 
+    const discountAmount = baseAmount - discountResult.finalAmount;
+
     const newBill = addBill({
       plateNumber: formData.plateNumber.toUpperCase(),
       entryTime: formData.entryTime,
       exitTime: formData.exitTime,
       parkingHours,
       baseAmount,
-      discountAmount:
-        baseAmount - discountResult.finalAmount + (baseAmount - finalBaseAmount),
+      discountAmount,
       finalAmount: discountResult.finalAmount,
       quotaUsedHours: quotaUsedHours || undefined,
       quotaDeductionAmount: quotaDeductionAmount || undefined,
@@ -151,7 +160,7 @@ export const BillsPage: React.FC = () => {
       description: `停车${formatHours(parkingHours)}基础费用`,
     });
 
-    if (quotaUsedHours > 0) {
+    if (quotaUsedHours > 0 && monthlyCardDeductionStep) {
       consumptionRecords.push({
         plateNumber: newBill.plateNumber,
         billId: newBill.id,
@@ -159,6 +168,7 @@ export const BillsPage: React.FC = () => {
         type: 'quota_deduction',
         amount: -(baseAmount - finalBaseAmount),
         description: `月卡免费时长抵扣${formatHours(quotaUsedHours)}`,
+        calculationSteps: [monthlyCardDeductionStep],
       });
     }
 
@@ -172,7 +182,7 @@ export const BillsPage: React.FC = () => {
             type: 'discount',
             amount: -step.discountAmount,
             description: step.ruleName,
-            calculationSteps: calculationSteps,
+            calculationSteps: [step],
           });
         }
       });

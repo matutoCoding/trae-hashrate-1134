@@ -140,6 +140,7 @@ export const QuotaReleasePage: React.FC = () => {
       : 0;
 
     let calculationSteps = scanResult.discountSteps;
+    let monthlyCardDeductionStep: any = null;
 
     if (scanResult.quotaUsed > 0) {
       calculationSteps = addMonthlyCardDeductionStep(
@@ -148,6 +149,9 @@ export const QuotaReleasePage: React.FC = () => {
         quotaDeductionAmount,
         fullBaseAmount,
         scanResult.baseAmount
+      );
+      monthlyCardDeductionStep = calculationSteps.find(
+        (s) => s.ruleType === 'monthly_card_deduction'
       );
     }
 
@@ -182,7 +186,7 @@ export const QuotaReleasePage: React.FC = () => {
       amount: fullBaseAmount,
       description: `停车${formatHours(scanResult.parkingHours)}基础费用`,
     });
-    if (scanResult.quotaUsed > 0) {
+    if (scanResult.quotaUsed > 0 && monthlyCardDeductionStep) {
       consumptionRecords.push({
         plateNumber: bill.plateNumber,
         billId: bill.id,
@@ -190,23 +194,23 @@ export const QuotaReleasePage: React.FC = () => {
         type: 'quota_deduction',
         amount: -(fullBaseAmount - scanResult.baseAmount),
         description: `月卡免费时长抵扣${formatHours(scanResult.quotaUsed)}`,
+        calculationSteps: [monthlyCardDeductionStep],
       });
     }
 
-    const discountSteps = scanResult.discountSteps.filter(
-      (s) => s.discountAmount > 0 && s.ruleType !== 'base'
-    );
-    if (discountSteps.length > 0) {
-      consumptionRecords.push({
-        plateNumber: bill.plateNumber,
-        billId: bill.id,
-        billNo: bill.billNo,
-        type: 'discount',
-        amount: -scanResult.discountAmount + (quotaDeductionAmount > 0 ? 0 : 0),
-        description: `优惠减免共${discountSteps.length}项`,
-        calculationSteps: discountSteps,
-      });
-    }
+    scanResult.discountSteps.forEach((step) => {
+      if (step.discountAmount > 0 && step.ruleType !== 'base') {
+        consumptionRecords.push({
+          plateNumber: bill.plateNumber,
+          billId: bill.id,
+          billNo: bill.billNo,
+          type: 'discount',
+          amount: -step.discountAmount,
+          description: step.ruleName,
+          calculationSteps: [step],
+        });
+      }
+    });
 
     addRecords(consumptionRecords);
     setStatus('released');
