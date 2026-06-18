@@ -1,0 +1,46 @@
+import { DiscountRule } from '@/types';
+
+export const mockDiscountRules: DiscountRule[] = [
+  {
+    id: 'd1',
+    name: '新用户立减券',
+    type: 'coupon',
+    value: 10,
+    order: 1,
+    enabled: true,
+    description: '新用户首次停车可减免10元',
+    createdAt: '2026-06-01',
+  },
+  {
+    id: 'd2',
+    name: '满50减15',
+    type: 'full_reduction',
+    value: 15,
+    threshold: 50,
+    order: 2,
+    enabled: true,
+    description: '停车费满50元减15元',
+    createdAt: '2026-06-01',
+  },
+  {
+    id: 'd3',
+    name: '会员专享券',
+    type: 'coupon',
+    value: 5,
+    order: 3,
+    enabled: true,
+    description: '会员额外减免5元',
+    createdAt: '2026-06-05',
+  },
+  {
+    id: 'd4',
+    name: '满100减30',
+    type: 'full_reduction',
+    value: 30,
+    threshold: 100,
+    order: 4,
+    enabled: false,
+    description: '停车费满100元减30元（暂未启用）',
+    createdAt: '2026-06-10',
+  },
+];
